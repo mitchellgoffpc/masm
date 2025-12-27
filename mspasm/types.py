@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 OperandKind = Literal["reg", "immediate", "indexed", "indirect", "autoinc", "symbolic", "absolute"]
+DirectiveKind = Literal["include", "org", "dw"]
 
 @dataclass
 class Operand:
@@ -29,5 +30,11 @@ class Definition:
     value: int
     line: int
 
-Statement = Label | Definition | Instruction
+@dataclass
+class Directive:
+    kind: DirectiveKind
+    value: str | int | None
+    line: int
+
+Statement = Label | Definition | Instruction | Directive
 Program = list[Statement]

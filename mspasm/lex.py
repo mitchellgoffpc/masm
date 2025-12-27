@@ -1,7 +1,7 @@
 import re
 from pathlib import Path
 
-from mspasm.types import Definition, Instruction, Label, Operand, Program
+from mspasm.types import Definition, Instruction, Label, Operand, Program, Statement, Directive
 
 REGISTER_RE = re.compile(r"r(\d+)$", re.IGNORECASE)
 INDEXED_RE = re.compile(r"(.+)\((r\d+)\)$", re.IGNORECASE)
@@ -11,15 +11,33 @@ def strip_comment(line: str) -> str:
         line, *_ = line.split(";", 1)
     return line.strip()
 
+def resolve_include_path(name: str, current_file: Path, include_dirs: list[Path]) -> Path:
+    path = Path(name)
+    if path.is_absolute():
+        return path
+    if (candidate := current_file.parent / path).exists():
+        return candidate
+    for include_dir in (*include_dirs, Path.cwd()):
+        if (candidate := include_dir / path).exists():
+            return candidate
+    raise ValueError(f"Include file '{name}' not found")
+
+
+# Operand parsing
+
 def parse_number(token: str) -> int:
     token = token.strip()
     if token.startswith(("0x", "0X", "-0x", "-0X")):
-        return int(token, 16)
-    if token.startswith(("0b", "0B", "-0b", "-0B")):
-        return int(token, 2)
-    if token.startswith(("0o", "0O", "-0o", "-0O")):
-        return int(token, 8)
-    return int(token, 10)
+        value = int(token, 16)
+    elif token.startswith(("0b", "0B", "-0b", "-0B")):
+        value = int(token, 2)
+    elif token.startswith(("0o", "0O", "-0o", "-0O")):
+        value = int(token, 8)
+    else:
+        value = int(token, 10)
+    if not (-0x8000 <= value <= 0xFFFF):
+        raise ValueError(f"Number out of range: {token}")
+    return value
 
 def parse_register(token: str) -> int:
     match = REGISTER_RE.match(token)
@@ -30,114 +48,130 @@ def parse_register(token: str) -> int:
         raise ValueError(f"Register out of range: {token}")
     return reg
 
+def parse_literal_operand(token: str, kind: str) -> Operand:
+    try:
+        return Operand(kind=kind, value=parse_number(token))
+    except ValueError:
+        return Operand(kind=kind, label=token)
 
-# Operand parsing
+def parse_indirect_operand(token: str) -> Operand:
+    autoinc = token.endswith("+")
+    return Operand(kind="autoinc" if autoinc else "indirect", reg=parse_register(token[:-1] if autoinc else token))
+
+def parse_indexed_operand(offset_token: str, reg_token: str, line: int) -> Operand:
+    try:
+        return Operand(kind="indexed", reg=parse_register(reg_token), offset=parse_number(offset_token.strip()))
+    except ValueError:
+        raise ValueError(f"Invalid indexed offset '{offset_token}' on line {line}")
 
 def parse_operand(token: str, line: int) -> Operand:
     tok = token.strip()
     if not tok:
         raise ValueError(f"Empty operand on line {line}")
-
-    if tok.startswith("#"):
-        inner = tok[1:]
-        try:
-            return Operand(kind="immediate", value=parse_number(inner))
-        except ValueError:
-            return Operand(kind="immediate", label=inner)
-
-    if tok.startswith("&"):
-        inner = tok[1:]
-        try:
-            return Operand(kind="absolute", value=parse_number(inner))
-        except ValueError:
-            return Operand(kind="absolute", label=inner)
-
-    if tok.startswith("@"):
-        reg_token = tok[1:]
-        autoinc = reg_token.endswith("+")
-        if autoinc:
-            reg_token = reg_token[:-1]
-        return Operand(kind="autoinc" if autoinc else "indirect", reg=parse_register(reg_token))
-
-    indexed = INDEXED_RE.match(tok)
-    if indexed:
+    elif tok.startswith("#"):
+        return parse_literal_operand(tok[1:], "immediate")
+    elif tok.startswith("&"):
+        return parse_literal_operand(tok[1:], "absolute")
+    elif tok.startswith("@"):
+        return parse_indirect_operand(tok[1:])
+    elif indexed := INDEXED_RE.match(tok):
         offset_token, reg_token = indexed.groups()
-        try:
-            return Operand(kind="indexed", reg=parse_register(reg_token), offset=parse_number(offset_token.strip()))
-        except ValueError:
-            raise ValueError(f"Invalid indexed offset '{offset_token}' on line {line}")
-
-    if REGISTER_RE.match(tok):
+        return parse_indexed_operand(offset_token, reg_token, line)
+    elif REGISTER_RE.match(tok):
         return Operand(kind="reg", reg=parse_register(tok))
+    else:
+        return Operand(kind="symbolic", label=tok)
 
-    return Operand(kind="symbolic", label=tok)
+
 
 
 # Line parsing
 
-def parse_line(line: str, line_no: int) -> Program:
-    clean = strip_comment(line)
-    if not clean:
+def parse_directive(name: str, args: list[str], line_no: int) -> list[Statement]:
+    match name.lower():
+        case ".include":
+            if len(args) != 1:
+                raise ValueError(f"'.include' expects exactly 1 argument, got {len(args)} on line {line_no}")
+            return [Directive(kind="include", value=args[0].strip("\"'"), line=line_no)]
+
+        case ".org":
+            if len(args) != 1:
+                raise ValueError(f".org expects exactly 1 argument, got {len(args)} on line {line_no}")
+            try:
+                value = parse_number(args[0])
+            except ValueError as exc:
+                raise ValueError(f"Invalid '.org' value '{args[0]}' on line {line_no}") from exc
+            if not 0 <= value <= 0xFFFF:
+                raise ValueError(f"'.org' value out of range on line {line_no}")
+            return [Directive(kind="org", value=value, line=line_no)]
+
+        case ".dw" | "dw":
+            if len(args) != 1:
+                raise ValueError(f"'.dw' expects exactly 1 argument, got {len(args)} on line {line_no}")
+            try:
+                return [Directive(kind="dw", value=parse_number(args[0]), line=line_no)]
+            except ValueError as exc:
+                return [Directive(kind="dw", value=args[0].strip(), line=line_no)]
+
+        case ".msp430" | ".msp430_cpu4":
+            return []
+
+        case _:
+            raise ValueError(f"Unknown directive '{name}' on line {line_no}")
+
+def parse_definition(parts: list[str], line_no: int) -> Definition:
+    if len(parts) != 3:
+        raise ValueError(f"Invalid format for 'equ' on line {line_no}")
+    try:
+        return Definition(name=parts[0], value=parse_number(parts[2].strip()), line=line_no)
+    except ValueError as exc:
+        raise ValueError(f"Invalid 'equ' value '{parts[2]}' on line {line_no}") from exc
+
+def parse_line(line: str, line_no: int) -> list[Statement]:
+    statements = []
+    parts = strip_comment(line).split()
+    if not parts:
         return []
 
-    parts = clean.split()
-    label_token = None
+    if parts[0].lower().startswith(".") or parts[0].lower() == "dw":
+        return parse_directive(parts[0], parts[1:], line_no)
 
     if parts[0].endswith(":"):
-        label_token = parts[0][:-1]
+        statements.append(Label(name=parts[0][:-1], line=line_no))
         parts = parts[1:]
         if not parts:
-            return [Label(name=label_token, line=line_no)]
+            return statements
 
     if len(parts) >= 2 and parts[1].lower() == "equ":
-        name = parts[0] if not label_token else label_token
-        value_token = " ".join(parts[2:])
-        if not name:
-            raise ValueError(f"'equ' requires a label on line {line_no}")
-        if not value_token:
-            raise ValueError(f"Missing value for 'equ' on line {line_no}")
-        try:
-            return [Definition(name=name, value=parse_number(value_token.strip()), line=line_no)]
-        except ValueError as exc:
-            raise ValueError(f"Invalid 'equ' value '{value_token}' on line {line_no}") from exc
+        return [parse_definition(parts, line_no)]
 
-    if parts and parts[0].lower() == "equ":
-        name = label_token
-        value_token = " ".join(parts[1:])
-        if not name:
-            raise ValueError(f"'equ' requires a label on line {line_no}")
-        if not value_token:
-            raise ValueError(f"Missing value for 'equ' on line {line_no}")
-        try:
-            return [Definition(name=name, value=parse_number(value_token.strip()), line=line_no)]
-        except ValueError as exc:
-            raise ValueError(f"Invalid 'equ' value '{value_token}' on line {line_no}") from exc
-
-    mnemonic = parts[0]
+    mnemonic = parts[0].lower()
     operand_str = " ".join(parts[1:])
-    operands: list[Operand] = []
-
-    if operand_str:
-        raw_operands = [op for op in operand_str.split(",") if op.strip()]
-        operands = [parse_operand(op, line_no) for op in raw_operands]
-
-    byte_mode = False
-    if mnemonic.lower().endswith(".b"):
-        mnemonic = mnemonic[:-2]
-        byte_mode = True
-    elif mnemonic.lower().endswith(".w"):
+    operands = [parse_operand(op, line_no) for op in operand_str.split(",") if op.strip()]
+    byte_mode = mnemonic.endswith(".b")
+    if mnemonic.endswith((".b", ".w")):
         mnemonic = mnemonic[:-2]
 
-    instr = Instruction(mnemonic=mnemonic.lower(), operands=operands, byte_mode=byte_mode, line=line_no)
-    statements: Program = []
-    if label_token:
-        statements.append(Label(name=label_token, line=line_no))
-    statements.append(instr)
-    return statements
+    return [*statements, Instruction(mnemonic=mnemonic, operands=operands, byte_mode=byte_mode, line=line_no)]
 
 
-def parse_source(source: str) -> Program:
+# File parsing
+
+def parse_file(path: Path, include_dirs: list[Path], seen: set[Path]) -> Program:
+    path = path.resolve()
+    if path in seen:
+        raise ValueError(f"Cyclic include detected for '{path}'")
+    seen.add(path)
+
+    source = path.read_text()
     statements: Program = []
-    for idx, line in enumerate(source.splitlines(), start=1):
-        statements.extend(parse_line(line, idx))
+    for idx, raw_line in enumerate(source.splitlines(), start=1):
+        for item in parse_line(raw_line, idx):
+            match item:
+                case Directive(kind="include", value=include_target):
+                    include_path = resolve_include_path(include_target, path, include_dirs)
+                    statements.extend(parse_file(include_path, include_dirs, seen))
+                case _:
+                    statements.append(item)
+
     return statements
