@@ -3,6 +3,12 @@ from dataclasses import dataclass
 from typing import Literal
 
 @dataclass
+class Operation:
+    left: Expression
+    op: str
+    right: Expression
+
+@dataclass
 class RegisterOperand:
     reg: int
     autoinc: bool = False
@@ -11,7 +17,7 @@ class RegisterOperand:
 
 @dataclass
 class ConstantOperand:
-    value: str | int
+    value: Expression
     kind: Literal['immediate', 'absolute', 'relative'] = 'immediate'
 
 @dataclass
@@ -29,15 +35,16 @@ class Label:
 @dataclass
 class Definition:
     name: str
-    value: str | int
+    value: Expression
     line: int
 
 @dataclass
 class Directive:
     kind: Literal["include", "org", "dw"]
-    value: str | int
+    value: Expression
     line: int
 
+Expression = int | str | Operation
 Operand = RegisterOperand | ConstantOperand
 Statement = Label | Definition | Instruction | Directive
 Program = list[Statement]

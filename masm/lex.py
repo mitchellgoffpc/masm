@@ -1,7 +1,7 @@
 import re
 from pathlib import Path
 
-from masm.types import Definition, Instruction, Label, Operand, Program, Statement, Directive, RegisterOperand, ConstantOperand
+from masm.types import Definition, Instruction, Label, Operand, Program, Statement, Directive, RegisterOperand, ConstantOperand, Operation, Expression
 
 REGISTER_RE = re.compile(r"r(\d+)$", re.IGNORECASE)
 INDEXED_RE = re.compile(r"(.+)\((r\d+)\)$", re.IGNORECASE)
@@ -48,11 +48,24 @@ def parse_register(token: str) -> int:
         raise ValueError(f"Register out of range: {token}")
     return reg
 
-def parse_literal_operand(token: str, kind: str) -> ConstantOperand:
+def parse_expression(token: str) -> Expression:
+    token = token.strip()
+
+    for op in ['|', '&', '+', '-', '*', '/', '<<', '>>', '^']:
+        if op in token:
+            parts = token.rsplit(op, 1)
+            if len(parts) == 2:
+                left_part, right_part = parts
+                if left_part and right_part:
+                    return Operation(parse_expression(left_part), op, parse_expression(right_part))
+
     try:
-        return ConstantOperand(value=parse_number(token), kind=kind)
+        return parse_number(token)
     except ValueError:
-        return ConstantOperand(value=token, kind=kind)
+        return token
+
+def parse_literal_operand(token: str, kind: str) -> ConstantOperand:
+    return ConstantOperand(value=parse_expression(token), kind=kind)
 
 def parse_indirect_operand(token: str) -> RegisterOperand:
     autoinc = token.endswith("+")
@@ -106,10 +119,7 @@ def parse_directive(name: str, args: list[str], line_no: int) -> list[Statement]
         case ".dw" | "dw":
             if len(args) != 1:
                 raise ValueError(f"'.dw' expects exactly 1 argument, got {len(args)} on line {line_no}")
-            try:
-                return [Directive(kind="dw", value=parse_number(args[0]), line=line_no)]
-            except ValueError as exc:
-                return [Directive(kind="dw", value=args[0].strip(), line=line_no)]
+            return [Directive(kind="dw", value=parse_expression(args[0].strip()), line=line_no)]
 
         case ".msp430" | ".msp430_cpu4":
             return []
@@ -120,10 +130,7 @@ def parse_directive(name: str, args: list[str], line_no: int) -> list[Statement]
 def parse_definition(parts: list[str], line_no: int) -> Definition:
     if len(parts) != 3:
         raise ValueError(f"Invalid format for 'equ' on line {line_no}")
-    try:
-        return Definition(name=parts[0], value=parse_number(parts[2].strip()), line=line_no)
-    except ValueError as exc:
-        raise ValueError(f"Invalid 'equ' value '{parts[2]}' on line {line_no}") from exc
+    return Definition(name=parts[0], value=parse_expression(parts[2].strip()), line=line_no)
 
 def parse_line(line: str, line_no: int) -> list[Statement]:
     statements = []

@@ -1,4 +1,4 @@
-from masm.types import Definition, Directive, Instruction, Label, Operand, Program, RegisterOperand, ConstantOperand
+from masm.types import Definition, Directive, Instruction, Label, Operand, Program, RegisterOperand, ConstantOperand, Operation, Expression
 
 DOUBLE_OPCODES = {
     "mov": 0x4000,
@@ -108,7 +108,7 @@ def collect_labels(program: Program) -> dict[str, int]:
             case Definition(name=name, value=value, line=line):
                 if name in labels:
                     raise ValueError(f"Duplicate label '{name}' on line {line}")
-                labels[name] = value & 0xFFFF
+                labels[name] = evaluate_expression(value, labels, 0, line)
             case Instruction() as instr:
                 if instr.mnemonic in ALIASES:
                     instr = ALIASES[instr.mnemonic](instr)
@@ -123,20 +123,36 @@ def collect_labels(program: Program) -> dict[str, int]:
 
 # Resolution helpers
 
-def resolve_constant_value(op: ConstantOperand, labels: dict[str, int], pc_for_extra: int, line: int) -> int:
-    match op.value:
-        case str() as value:
-            if value not in labels:
-                raise ValueError(f"Unknown label '{value}' on line {line}")
-            target = labels[value]
-            if op.kind == 'absolute':
-                return target & 0xFFFF
-            else:
-                return (target - pc_for_extra) & 0xFFFF
+def evaluate_expression(expr: Expression, labels: dict[str, int], pc_for_extra: int, line: int) -> int:
+    match expr:
         case int() as value:
             return value & 0xFFFF
+        case str() as label:
+            if label not in labels:
+                raise ValueError(f"Unknown label '{label}' on line {line}")
+            return labels[label] & 0xFFFF
+        case Operation(left=left, op=op, right=right):
+            left_val = evaluate_expression(left, labels, pc_for_extra, line)
+            right_val = evaluate_expression(right, labels, pc_for_extra, line)
+            match op:
+                case '|': return (left_val | right_val) & 0xFFFF
+                case '&': return (left_val & right_val) & 0xFFFF
+                case '+': return (left_val + right_val) & 0xFFFF
+                case '-': return (left_val - right_val) & 0xFFFF
+                case '*': return (left_val * right_val) & 0xFFFF
+                case '/': return (left_val // right_val) & 0xFFFF if right_val != 0 else 0
+                case '<<': return (left_val << right_val) & 0xFFFF
+                case '>>': return (left_val >> right_val) & 0xFFFF
+                case '^': return (left_val ^ right_val) & 0xFFFF
+                case _: raise ValueError(f"Unknown operator '{op}' on line {line}")
         case _:
-            raise ValueError(f"Invalid constant value on line {line}")
+            raise ValueError(f"Invalid expression type on line {line}")
+
+def resolve_constant_value(op: ConstantOperand, labels: dict[str, int], pc_for_extra: int, line: int) -> int:
+    value = evaluate_expression(op.value, labels, pc_for_extra, line)
+    if op.kind == 'relative':
+        return (value - pc_for_extra) & 0xFFFF
+    return value & 0xFFFF
 
 def resolve_constant_address(op: Operand, labels: dict[str, int], line: int) -> int:
     match op:
@@ -244,13 +260,9 @@ def assemble(program: Program) -> dict[int, list[int]]:
                 encoded = encode_instruction(statement, pc, labels)
                 current_words.extend(encoded)
                 pc += len(encoded) * 2
-            case Directive(kind="dw", value=value) if isinstance(value, int):
-                current_words.append(value & 0xFFFF)
-                pc += 2
-            case Directive(kind="dw", value=value) if isinstance(value, str):
-                if value not in labels:
-                    raise ValueError(f"Unknown label '{value}' in .dw directive")
-                current_words.append(labels[value] & 0xFFFF)
+            case Directive(kind="dw", value=value):
+                resolved_value = evaluate_expression(value, labels, pc, statement.line)
+                current_words.append(resolved_value)
                 pc += 2
             case Directive(kind="org", value=int() as value):
                 if current_words:
