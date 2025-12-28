@@ -2,9 +2,9 @@ import argparse
 import sys
 from pathlib import Path
 
-from mspasm.assemble import assemble
-from mspasm.lex import parse_file
-from mspasm.hex import format_intel_hex
+from masm.assemble import assemble
+from masm.lex import parse_file
+from masm.hex import format_intel_hex
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="MSP430 assembler")

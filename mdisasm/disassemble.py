@@ -1,4 +1,4 @@
-from mspasm.assemble import DOUBLE_OPCODES, JUMP_OPCODES, SINGLE_OPCODES
+from masm.assemble import DOUBLE_OPCODES, JUMP_OPCODES, SINGLE_OPCODES
 
 DOUBLE_BASES = {code: name for name, code in DOUBLE_OPCODES.items()}
 SINGLE_BASES = {code & 0xFF80: name for name, code in SINGLE_OPCODES.items()}

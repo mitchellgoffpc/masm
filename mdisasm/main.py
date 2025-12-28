@@ -2,8 +2,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from mspdisasm.disassemble import disassemble
-from mspdisasm.hex import decode_intel_hex
+from mdisasm.disassemble import disassemble
+from mdisasm.hex import decode_intel_hex
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="MSP430 disassembler")

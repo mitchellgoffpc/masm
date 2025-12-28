@@ -1,4 +1,4 @@
-from mspasm.types import Definition, Directive, Instruction, Label, Operand, Program, RegisterOperand, ConstantOperand
+from masm.types import Definition, Directive, Instruction, Label, Operand, Program, RegisterOperand, ConstantOperand
 
 DOUBLE_OPCODES = {
     "mov": 0x4000,

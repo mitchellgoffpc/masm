@@ -1,7 +1,7 @@
 import re
 from pathlib import Path
 
-from mspasm.types import Definition, Instruction, Label, Operand, Program, Statement, Directive, RegisterOperand, ConstantOperand
+from masm.types import Definition, Instruction, Label, Operand, Program, Statement, Directive, RegisterOperand, ConstantOperand
 
 REGISTER_RE = re.compile(r"r(\d+)$", re.IGNORECASE)
 INDEXED_RE = re.compile(r"(.+)\((r\d+)\)$", re.IGNORECASE)
