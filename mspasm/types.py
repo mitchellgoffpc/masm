@@ -1,16 +1,18 @@
+from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-OperandKind = Literal["reg", "immediate", "indexed", "indirect", "autoinc", "symbolic", "absolute"]
-DirectiveKind = Literal["include", "org", "dw"]
+@dataclass
+class RegisterOperand:
+    reg: int
+    autoinc: bool = False
+    offset: int | None = None
+    indirect: bool = False
 
 @dataclass
-class Operand:
-    kind: OperandKind
-    reg: int | None = None
-    value: int | None = None
-    label: str | None = None
-    offset: int | None = None
+class ConstantOperand:
+    value: str | int
+    kind: Literal['immediate', 'absolute', 'relative'] = 'immediate'
 
 @dataclass
 class Instruction:
@@ -27,14 +29,15 @@ class Label:
 @dataclass
 class Definition:
     name: str
-    value: int
+    value: str | int
     line: int
 
 @dataclass
 class Directive:
-    kind: DirectiveKind
-    value: str | int | None
+    kind: Literal["include", "org", "dw"]
+    value: str | int
     line: int
 
+Operand = RegisterOperand | ConstantOperand
 Statement = Label | Definition | Instruction | Directive
 Program = list[Statement]

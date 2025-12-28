@@ -1,7 +1,7 @@
 import re
 from pathlib import Path
 
-from mspasm.types import Definition, Instruction, Label, Operand, Program, Statement, Directive
+from mspasm.types import Definition, Instruction, Label, Operand, Program, Statement, Directive, RegisterOperand, ConstantOperand
 
 REGISTER_RE = re.compile(r"r(\d+)$", re.IGNORECASE)
 INDEXED_RE = re.compile(r"(.+)\((r\d+)\)$", re.IGNORECASE)
@@ -48,19 +48,19 @@ def parse_register(token: str) -> int:
         raise ValueError(f"Register out of range: {token}")
     return reg
 
-def parse_literal_operand(token: str, kind: str) -> Operand:
+def parse_literal_operand(token: str, kind: str) -> ConstantOperand:
     try:
-        return Operand(kind=kind, value=parse_number(token))
+        return ConstantOperand(value=parse_number(token), kind=kind)
     except ValueError:
-        return Operand(kind=kind, label=token)
+        return ConstantOperand(value=token, kind=kind)
 
-def parse_indirect_operand(token: str) -> Operand:
+def parse_indirect_operand(token: str) -> RegisterOperand:
     autoinc = token.endswith("+")
-    return Operand(kind="autoinc" if autoinc else "indirect", reg=parse_register(token[:-1] if autoinc else token))
+    return RegisterOperand(reg=parse_register(token[:-1] if autoinc else token), autoinc=autoinc, indirect=True)
 
-def parse_indexed_operand(offset_token: str, reg_token: str, line: int) -> Operand:
+def parse_indexed_operand(offset_token: str, reg_token: str, line: int) -> RegisterOperand:
     try:
-        return Operand(kind="indexed", reg=parse_register(reg_token), offset=parse_number(offset_token.strip()))
+        return RegisterOperand(reg=parse_register(reg_token), offset=parse_number(offset_token.strip()))
     except ValueError:
         raise ValueError(f"Invalid indexed offset '{offset_token}' on line {line}")
 
@@ -69,20 +69,18 @@ def parse_operand(token: str, line: int) -> Operand:
     if not tok:
         raise ValueError(f"Empty operand on line {line}")
     elif tok.startswith("#"):
-        return parse_literal_operand(tok[1:], "immediate")
+        return parse_literal_operand(tok[1:], kind='immediate')
     elif tok.startswith("&"):
-        return parse_literal_operand(tok[1:], "absolute")
+        return parse_literal_operand(tok[1:], kind='absolute')
     elif tok.startswith("@"):
         return parse_indirect_operand(tok[1:])
     elif indexed := INDEXED_RE.match(tok):
         offset_token, reg_token = indexed.groups()
         return parse_indexed_operand(offset_token, reg_token, line)
     elif REGISTER_RE.match(tok):
-        return Operand(kind="reg", reg=parse_register(tok))
+        return RegisterOperand(reg=parse_register(tok))
     else:
-        return Operand(kind="symbolic", label=tok)
-
-
+        return ConstantOperand(value=tok, kind='relative')
 
 
 # Line parsing

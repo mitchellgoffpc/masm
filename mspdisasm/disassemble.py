@@ -110,19 +110,19 @@ def disassemble(words: list[int], start_address: int = 0) -> list[str]:
 
         if (word & 0xF000) in (0x2000, 0x3000):
             jump = disassemble_jump(word, pc)
-            lines.append(jump.ljust(32) + f'  ; 0x{word:04x}')
+            lines.append(jump.ljust(32) + f'  ; 0x{pc:04x}')
             idx += 1
 
         elif (word & 0xF000) == 0x1000:
             single = disassemble_single(words, idx)
             text, consumed = single
-            lines.append(text.ljust(32) + f'  ; 0x{word:04x}')
+            lines.append(text.ljust(32) + f'  ; 0x{pc:04x}')
             idx += consumed
 
         elif (word & 0xF000) >= 0x4000:
             double = disassemble_double(words, idx)
             text, consumed = double
-            lines.append(text.ljust(32) + f'  ; 0x{word:04x}')
+            lines.append(text.ljust(32) + f'  ; 0x{pc:04x}')
             idx += consumed
 
         else:
